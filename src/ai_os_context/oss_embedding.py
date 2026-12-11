@@ -65,9 +65,13 @@ def embedding_for(text: str, *, query: bool = False) -> list[float]:
     tokens = tokenizer.encode(text, add_special_tokens=False).ids
     if not tokens:
         raise ValueError("embedding text has no tokens")
-    bos, eos, pad = (tokenizer.token_to_id(s) for s in ("<s>", "</s>", "<pad>"))
-    if any(v is None for v in (bos, eos, pad)):
+    special = tokenizer.encode("", add_special_tokens=True).ids
+    pad = tokenizer.token_to_id("<pad>")
+    if pad is None:
+        pad = tokenizer.token_to_id("[PAD]")
+    if len(special) != 2 or pad is None:
         raise RuntimeError("unexpected E5 tokenizer special tokens")
+    bos, eos = special
     capacity = MAX_TOKENS - len(prefix) - 2
     windows = [tokens[i:i + capacity] for i in range(0, len(tokens), capacity)]
     total = np.zeros(DIMENSIONS, dtype=np.float64)
