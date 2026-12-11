@@ -57,17 +57,7 @@ Required environment variables:
 - `AIOS_MEMORY_SUPABASE_URL`
 - `AIOS_MEMORY_SUPABASE_KEY`
 
-OpenAI vector retrieval:
-
-- `OPENAI_API_KEY`
-
-When `OPENAI_API_KEY` is set and no custom embedding endpoint is configured, Global Memory uses OpenAI `text-embedding-3-small` with 1536 dimensions.
-
-Optional overrides:
-
-- `AIOS_MEMORY_EMBEDDING_ENDPOINT`
-- `AIOS_MEMORY_EMBEDDING_TOKEN`
-- `AIOS_MEMORY_EMBEDDING_MODEL`
+Vector retrieval uses the same revision-pinned, MIT-licensed multilingual E5 ONNX model as the Global Memory writer. Inference is local CPU work inside the existing Context process; only public model artifacts are downloaded and cached. No OpenAI API key or paid embedding endpoint is used. Native dimensions: 384. The canonical runtime is `ai-os-memory/scripts/oss_embedding.py`; the Context package vendors the identical file. Old or untagged caller vectors are never compared to the new embedding space. The service reports hybrid only when the database returns vector scores. If local inference is unavailable, lexical search remains available.
 
 The search endpoint is:
 
