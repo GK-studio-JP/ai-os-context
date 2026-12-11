@@ -50,6 +50,7 @@ def memory_search(
             repositories=payload.get("repositories"),
             environments=payload.get("environments"),
             query_embedding=payload.get("query_embedding"),
+            query_embedding_model=payload.get("query_embedding_model"),
         )
     except MemoryUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

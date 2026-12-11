@@ -4,6 +4,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
+from ai_os_context.oss_embedding import DIMENSIONS, MODEL_ID
 from ai_os_context.memory import (
     MemorySelectionStale, MemoryUnavailable, record_memory_selection, search_global_memory,
 )
@@ -54,7 +55,7 @@ class MemoryTests(unittest.TestCase):
             },
             clear=True,
         ):
-            with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with patch("ai_os_context.memory._embedding_for", return_value=None), patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 result = search_global_memory(
                     "browser-agent timeout",
                     limit=500,
@@ -71,31 +72,42 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(result["mode"], "lexical")
         self.assertEqual(result["count"], 1)
 
-    def test_uses_compatible_embedding_when_available(self):
-        calls = []
-
-        def fake_urlopen(request, timeout=0):
-            calls.append(request.full_url)
-            if request.full_url == "https://embed.example/v1":
-                return _Response({"embedding": [0.1] * 1536})
-            return _Response([])
-
-        with patch.dict(
-            os.environ,
-            {
-                "AIOS_MEMORY_SUPABASE_URL": "https://example.supabase.co",
-                "AIOS_MEMORY_SUPABASE_KEY": "secret",
-                "AIOS_MEMORY_EMBEDDING_ENDPOINT": "https://embed.example/v1",
-            },
-            clear=True,
-        ):
-            with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-                result = search_global_memory("AIOS architecture")
-
+    def test_uses_local_oss_embedding_and_actual_vector_score(self):
+        config = {"AIOS_MEMORY_SUPABASE_URL": "https://example.supabase.co",
+                  "AIOS_MEMORY_SUPABASE_KEY": "secret",
+                  "OPENAI_API_KEY": "must-not-use",
+                  "AIOS_MEMORY_EMBEDDING_ENDPOINT": "https://must-not-use.invalid"}
+        vector = [0.1] * DIMENSIONS
+        with patch.dict(os.environ, config, clear=True), \
+                patch("ai_os_context.memory.embedding_for", return_value=vector) as infer, \
+                patch("urllib.request.urlopen", return_value=_Response([{"vector_score": 0.8}])) as transport:
+            result = search_global_memory("AIOS architecture")
+        infer.assert_called_once_with("AIOS architecture", query=True)
+        self.assertEqual(transport.call_count, 1)
+        request = transport.call_args.args[0]
+        self.assertIn("/rest/v1/rpc/aios_memory_search", request.full_url)
+        self.assertEqual(json.loads(request.data)["p_query_embedding"], vector)
         self.assertEqual(result["mode"], "hybrid")
-        self.assertEqual(calls[0], "https://embed.example/v1")
-        self.assertIn("/rest/v1/rpc/aios_memory_search", calls[1])
-        self.assertEqual(len(calls), 2, "search must not write selection feedback")
+        self.assertEqual(result["embedding_model"], MODEL_ID)
+
+    def test_legacy_vector_recomputed_and_empty_vector_scores_not_hybrid(self):
+        config = {"AIOS_MEMORY_SUPABASE_URL": "https://example.supabase.co",
+                  "AIOS_MEMORY_SUPABASE_KEY": "secret"}
+        with patch.dict(os.environ, config, clear=True), \
+                patch("ai_os_context.memory.embedding_for", return_value=[0.1] * DIMENSIONS) as infer, \
+                patch("urllib.request.urlopen", return_value=_Response([{"vector_score": None}])) as transport:
+            result = search_global_memory("AIOS architecture", query_embedding=[0.1] * 1536)
+        infer.assert_called_once_with("AIOS architecture", query=True)
+        self.assertEqual(len(json.loads(transport.call_args.args[0].data)["p_query_embedding"]), DIMENSIONS)
+        self.assertEqual(result["mode"], "lexical")
+
+    def test_vector_only_requires_model_identity(self):
+        config = {"AIOS_MEMORY_SUPABASE_URL": "https://example.supabase.co",
+                  "AIOS_MEMORY_SUPABASE_KEY": "secret"}
+        with patch.dict(os.environ, config, clear=True), patch("urllib.request.urlopen") as transport:
+            with self.assertRaisesRegex(ValueError, "canonical OSS"):
+                search_global_memory("", query_embedding=[0.1] * DIMENSIONS)
+            transport.assert_not_called()
 
     def test_selection_only_sends_explicit_results_and_deduplicates(self):
         chosen = {"chunk_id": "selected#002", "source_commit": "current"}
